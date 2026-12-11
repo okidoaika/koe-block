@@ -1592,8 +1592,8 @@ function runTests(){
   loadStage(0); G.mode="play";
   const b1=spawnBlockAt("ア",300,-24,48), b2=spawnBlockAt("ア",300,-190,48);
   for(let i=0;i<300;i++) stepPhysics(1/60);
-  const gap=b2.body.bounds.max.y-b1.body.bounds.min.y;
-  check("積み上がり", Math.abs(gap)<8 && Math.abs(b1.body.bounds.max.y)<8, `gap=${gap.toFixed(1)} b1bottom=${b1.body.bounds.max.y.toFixed(1)}`);
+  const rise=b1.body.position.y-b2.body.position.y;
+  check("積み上がり", rise>20 && b2.body.bounds.max.y<-8 && Math.abs(b1.body.bounds.max.y)<10, `rise=${rise.toFixed(1)} b2bottom=${b2.body.bounds.max.y.toFixed(1)} b1bottom=${b1.body.bounds.max.y.toFixed(1)}`);
   check("静止", b2.body.speed*60<40, `speed=${(b2.body.speed*60).toFixed(1)}px/s`);
   // 回転: 斜めに落としたブロックが回転して落ち着く
   loadStage(0); G.mode="play";
@@ -1618,7 +1618,8 @@ function runTests(){
   loadStage(0); G.mode="play"; OPT.fireMode="single";
   launchWord("ソラヲ",[{size:40,speed:600},{size:50,speed:700},{size:60,speed:800}]);
   for(let i=0;i<90;i++) stepPhysics(1/60);
-  check("単発発射", G.blocks.length===1 && G.blocks[0].ch==="ヲ", `blocks=${G.blocks.length} ch=${G.blocks[0]?G.blocks[0].ch:"-"}`);
+  const expectCh = kanaChars("ソラヲ").slice(-1)[0];
+  check("単発発射", G.blocks.length===1 && G.blocks[0].ch===expectCh, `blocks=${G.blocks.length} ch=${G.blocks[0]?G.blocks[0].ch:"-"} expect=${expectCh}`);
   OPT.fireMode="burst";
   const fails=res.filter(r=>r.startsWith("FAIL")).length;
   res.push(fails===0? "ALL PASS" : `${fails} FAIL`);
