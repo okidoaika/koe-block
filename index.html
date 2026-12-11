@@ -607,7 +607,7 @@ function glyphHull(ch){
   return result;
 }
 function makeBlockBody(ch, fontSize, x, y){
-  const opts={ friction:0.55, frictionStatic:0.9, restitution:T.restitution, density:0.0012,
+  const opts={ friction:0.55, frictionStatic:1.1, restitution:T.restitution, density:0.0016,
     sleepThreshold:Infinity, collisionFilter:{category:CAT_BLOCK, mask:CAT_STATIC|CAT_BLOCK|CAT_PLAYER} };
   const gh=glyphHull(ch);
   let body=null, renderOffset={x:0,y:0};
@@ -1083,7 +1083,9 @@ function drawGoalAndHints(){
   // 看板
   ctx.textAlign="center";
   for(const h of st.hints){
-    const x=h.x-G.cam.x, y=Math.max(h.y-G.cam.y, 72);
+    const x=h.x-G.cam.x;
+    let y=Math.max(h.y-G.cam.y, 112);
+    if(x>viewW-320) y=Math.max(y, 136); // 上部ボタン群と重ならない位置へ
     if(x<-200||x>viewW+200) continue;
     ctx.fillStyle="#8a5a2e"; ctx.fillRect(x-4,y,8,44);
     ctx.font=`700 13px "Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif`;
