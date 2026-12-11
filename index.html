@@ -1738,7 +1738,9 @@ function runTests(){
   check("速さ単調", speedFromPitch(0)<speedFromPitch(0.5)&&speedFromPitch(0.5)<speedFromPitch(1), "");
   // 物理（Matter.js）: 2段積み
   loadStage(0); G.mode="play";
-  const b1=spawnBlockAt("ア",300,-24,48), b2=spawnBlockAt("ア",300,-190,48);
+  const b1=spawnBlockAt("ロ",300,-24,48);
+  for(let i=0;i<150;i++) stepPhysics(1/60);
+  const b2=spawnBlockAt("ロ",300,-110,48);
   for(let i=0;i<300;i++) stepPhysics(1/60);
   const rise=b1.body.position.y-b2.body.position.y;
   check("積み上がり", rise>20 && b2.body.bounds.max.y<-8 && Math.abs(b1.body.bounds.max.y)<10, `rise=${rise.toFixed(1)} b2bottom=${b2.body.bounds.max.y.toFixed(1)} b1bottom=${b1.body.bounds.max.y.toFixed(1)}`);
