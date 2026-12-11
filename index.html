@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>コエブロック 手触り試作</title>
+<meta name="claude:search" content="声で叫んだ言葉がカタカナやひらがなのブロックになって飛び出す横スクロールアクションの試作。声の大きさでブロックの大きさ、声の高さで飛ぶ速さが変わり、物理演算で積み上げて足場にしながらゴールを目指す。明るい空と草原の絵本調の画面。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 明るい絵本調の横スクロール。IDEA: 叫んだ声が固まって積み木になる。PICTURE: ゲーム画面そのもの。
+   COLOUR: 空色と草色、声ブロックは声の高さで青→ピンク。TYPE: M PLUS Rounded 1c。LAYOUT: 横画面基準、左=移動、右=声・跳・角度 */
+:root{--ink:#1d2433;--glass:rgba(255,255,255,.86);--line:rgba(29,36,51,.14);--acc:#ff5a36;--ease:cubic-bezier(.22,1,.36,1);--u:1;--b:1}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:#8fd0ff;color:var(--ink);font:15px/1.45 "M PLUS Rounded 1c",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+input{font-family:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block}
+.plate{background:var(--glass);border:1px solid var(--line);border-radius:14px;box-shadow:0 4px 16px rgba(20,40,80,.12)}
+.safe{position:fixed;inset:0;pointer-events:none;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+.safe>*{pointer-events:auto}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<style>
+#meters{position:absolute;left:max(10px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));width:calc(240px*var(--u));padding:7px 10px;font-size:12px}
+.mr{display:grid;grid-template-columns:auto 1fr;gap:1px 8px;align-items:center}
+.mr b{white-space:nowrap}.mr span{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar{grid-column:1/-1;height:8px;border-radius:4px;background:rgba(29,36,51,.1);overflow:hidden;margin-bottom:3px}
+.bar i{display:block;height:100%;width:0}
+#vB i{background:linear-gradient(90deg,#7bd389,#ffb02e,#ff5a36)}#pB i{background:linear-gradient(90deg,#5b8cff,#b46bff,#ff5ab4)}
+.mr input[type=range]{grid-column:1/-1;width:100%;height:22px;margin:0 0 2px;display:none}
+.manual .mr input[type=range]{display:block}.manual .bar{display:none}
+#st{display:flex;gap:6px;align-items:center;min-height:19px}
+#st i{width:9px;height:9px;border-radius:50%;background:#aab;flex:none}
+#st.live i{background:#ff3b30;box-shadow:0 0 0 4px rgba(255,59,48,.25)}#st.busy i{background:#ffb02e}
+#stT{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wt{height:4px;border-radius:2px;background:rgba(29,36,51,.1);overflow:hidden;margin-top:3px;visibility:hidden}#wt i{display:block;height:100%;width:0;background:#ffb02e}
+#top{position:absolute;right:max(10px,env(safe-area-inset-right));top:max(10px,env(safe-area-inset-top));display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100vw - 280px)}
+.ib{height:40px;min-width:44px;padding:0 11px;border-radius:12px;font-weight:800;font-size:14px;white-space:nowrap}
+.ib.dark{background:#1d2433;color:#fff;border-color:#1d2433}.ib.dark span{opacity:.45}.ib.dark span.on{opacity:1}
+.ib.on{background:#1d2433;color:#fff}
+#chip{position:absolute;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);padding:5px 12px;font-size:12px;white-space:nowrap;max-width:24vw;overflow:hidden;text-overflow:ellipsis;cursor:help;display:none}
+@media (min-width:900px){#chip.has{display:block}}
+</style>
+<div class="safe" id="hud">
+  <div id="meters" class="plate">
+    <div class="mr"><b>音量 → 大きさ</b><span id="vV">—</span><div class="bar" id="vB"><i></i></div><input type="range" id="mSize" min="0" max="1" step="0.01" value="0.5" aria-label="大きさ"></div>
+    <div class="mr"><b>高さ → 速さ</b><span id="pV">—</span><div class="bar" id="pB"><i></i></div><input type="range" id="mSpeed" min="0" max="1" step="0.01" value="0.5" aria-label="速さ"></div>
+    <div id="st"><i></i><span id="stT">準備中</span></div>
+    <div id="wt"><i></i></div>
+  </div>
+  <div id="chip" class="plate"></div>
+  <div id="top">
+    <button class="ib plate dark" id="bKana" title="カタカナ／ひらがな（K）"><span class="on" id="kK">カナ</span>/<span id="kH">かな</span></button>
+    <button class="ib plate" id="bText" title="文字で発射（T）">文字</button>
+    <button class="ib plate" id="bMute" title="消音（M）">音</button>
+    <button class="ib plate" id="bSet">設定</button>
+    <button class="ib plate" id="bMenu" title="メニュー（Esc）">Ⅱ</button>
+  </div>
+
+<style>
+/* 操作部 */
+#stick{position:fixed;left:0;top:0;width:0;height:0;pointer-events:none}
+#stick::before,#knob::before{content:"";position:absolute;border-radius:50%}
+#stick::before{width:calc(var(--sr)*2);height:calc(var(--sr)*2);left:calc(var(--sr)*-1);top:calc(var(--sr)*-1);background:rgba(255,255,255,.3);border:2px solid rgba(29,36,51,.16)}
+#stick.act::before{background:rgba(255,255,255,.5)}
+#knob{position:fixed;left:0;top:0;width:0;height:0;pointer-events:none}
+#knob::before{width:54px;height:54px;left:-27px;top:-27px;background:var(--glass);border:1px solid var(--line);box-shadow:0 4px 12px rgba(20,40,80,.2)}
+#stickHint{position:fixed;left:0;top:0;transform:translate(-50%,0);font-size:11px;font-weight:800;opacity:.65;white-space:nowrap;pointer-events:none}
+#pad{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:flex;align-items:flex-end;gap:10px}
+.tb{width:calc(62px*var(--b));height:calc(62px*var(--b));border-radius:50%;background:var(--glass);border:1px solid var(--line);box-shadow:0 4px 14px rgba(20,40,80,.15);font-size:calc(20px*var(--b));font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.05}
+.tb.on{background:#1d2433;color:#fff}
+#bVoice{width:calc(90px*var(--b));height:calc(90px*var(--b));background:var(--acc);color:#fff;border:0;font-size:calc(19px*var(--b))}
+#bVoice small{font-size:10px;font-weight:500;opacity:.9}
+#bVoice.on{background:#c7321a;box-shadow:0 0 0 calc(var(--lv,0)*20px + 4px) rgba(255,90,54,.3)}
+#dialW{display:flex;flex-direction:column;align-items:center;gap:2px}
+#dial{width:calc(100px*var(--b));height:calc(100px*var(--b));display:block;cursor:grab}
+#dialL{font-size:11px;font-weight:800;background:var(--glass);border-radius:8px;padding:1px 8px;white-space:nowrap}
+.pc #bJump,.pc #stick,.pc #knob,.pc #stickHint{display:none}
+#textBar{position:absolute;display:none;gap:6px;padding:6px;align-items:center}
+#textBar.show{display:flex}
+#textIn{flex:1;height:40px;border-radius:10px;border:1px solid var(--line);padding:0 10px;font-size:16px;user-select:text;-webkit-user-select:text}
+#bFire{height:40px;padding:0 14px;border-radius:10px;background:var(--acc);color:#fff;font-weight:800}
+@media (max-height:430px){#meters{width:calc(210px*var(--u));padding:5px 8px;font-size:11px}.tb{width:calc(52px*var(--b));height:calc(52px*var(--b))}#bVoice{width:calc(76px*var(--b));height:calc(76px*var(--b))}#dial{width:calc(84px*var(--b));height:calc(84px*var(--b))}}
+@media (max-width:600px){#meters{width:170px}#top{max-width:calc(100vw - 196px)}#dialW{position:absolute;right:0;bottom:calc(100% + 8px)}}
+</style>
+  <div id="stick"></div><div id="knob"></div><div id="stickHint">ここを触って移動</div>
+  <div id="textBar" class="plate">
+    <input type="text" id="textIn" placeholder="ことば（例：あいうえお）" maxlength="24" enterkeyhint="send">
+    <button id="bFire">発射</button>
+  </div>
+  <div id="pad">
+    <div id="dialW"><svg id="dial" viewBox="-60 -60 120 120" aria-label="発射角度"></svg><span id="dialL">角度 20°</span></div>
+    <button class="tb" id="bJump">跳</button>
+    <button class="tb" id="bVoice">声<small id="vHint">押して話す</small></button>
+  </div>
+</div>
+
+<style>
+.ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(14,24,44,.42);padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));z-index:10}
+.ov.show{display:flex}.ov.hide{display:flex;opacity:0;transition:opacity .18s linear;pointer-events:none}
+.card{background:#fff;border-radius:20px;padding:20px 22px;width:min(560px,100%);max-height:100%;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.card h1{font-size:40px;line-height:1.05;margin:0 0 6px;font-weight:800}.card h1 em{font-style:normal;color:var(--acc)}
+.card h2{font-size:22px;margin:0 0 8px}.card p{margin:6px 0}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.big{height:48px;padding:0 20px;border-radius:14px;background:#eef1f6;font-weight:800;font-size:16px}
+.big.dark{background:#1d2433;color:#fff}.big.acc{background:var(--acc);color:#fff}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13px;margin-top:8px}
+.keys kbd{font:800 12px "M PLUS Rounded 1c",sans-serif;background:#eef1f6;border-radius:6px;padding:1px 7px;white-space:nowrap;justify-self:start}
+.note{font-size:12px;color:#5a6378}
+.stat{display:grid;grid-template-columns:1fr auto;gap:4px 16px;font-size:16px}.stat b{text-align:right;font-variant-numeric:tabular-nums}
+details{border-top:1px solid var(--line);padding:4px 0}
+summary{font-weight:800;cursor:pointer;padding:8px 0;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"▸ ";display:inline-block;transition:transform .25s var(--ease)}details[open] summary::before{transform:rotate(90deg)}
+.sr{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) 5.4em;gap:8px;align-items:center;padding:3px 0;font-size:13px}
+.sr input[type=range]{width:100%;height:30px}.sr output{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sr.tg{grid-template-columns:1fr auto}.sr.tg input{width:24px;height:24px}
+@media (max-width:520px){.sr{grid-template-columns:1fr 4.6em}.sr input[type=range]{grid-column:1/-1;grid-row:2}}
+#toast{position:fixed;left:50%;top:24%;transform:translateX(-50%);background:#1d2433;color:#fff;padding:8px 16px;border-radius:12px;font-weight:800;opacity:0;pointer-events:none;transition:opacity .25s linear;z-index:20;max-width:90vw;text-align:center}
+#toast.show{opacity:1;transition:none}
+#err{display:none;position:fixed;left:8px;right:8px;bottom:40%;z-index:40;background:#b00020;color:#fff;padding:8px 12px;border-radius:10px;font-size:12px;white-space:pre-wrap;word-break:break-all;user-select:text;-webkit-user-select:text}
+</style>
+<div class="ov show" id="ovTitle"><div class="card">
+  <h1>コエ<em>ブロック</em></h1>
+  <p class="note">手触り試作 ver.0.2</p>
+  <p>叫んだ言葉が<b>かな文字のブロック</b>になって飛び出します。積み上げて足場にし、ゴールの旗を目指そう。</p>
+  <div class="keys">
+    <span>声の大きさ</span><span>ブロックの大きさ（大きいほど重い）</span>
+    <span>声の高さ</span><span>飛ぶ速さ（高いほど速い）</span>
+    <span>向き＋ダイヤル</span><span>発射する方向と角度</span>
+  </div>
+  <div class="keys" id="pcKeys">
+    <kbd>A D / ← →</kbd><span>移動</span>
+    <kbd>W / ↑ / Space</kbd><span>ジャンプ（長押しで高く）</span>
+    <kbd>V 長押し</kbd><span>話す（離すと発射）</span>
+    <kbd>Q E / ホイール</kbd><span>発射角度</span>
+    <kbd>K / T</kbd><span>カナ⇄かな／文字で発射</span>
+    <kbd>X / C</kbd><span>最後の声を消す／全部消す</span>
+    <kbd>Esc / M</kbd><span>メニュー／消音</span>
+  </div>
+  <div class="btns"><button class="big acc" id="bStart">はじめる</button></div>
+  <p class="note" id="envNote"></p>
+</div></div>
+<div class="ov" id="ovMenu"><div class="card"><h2>メニュー</h2><div class="btns">
+  <button class="big dark" id="mResume">再開</button><button class="big" id="mRestart">やり直し</button>
+  <button class="big" id="mSet">設定</button><button class="big" id="mFull">全画面</button><button class="big" id="mTitle">タイトルへ</button>
+</div></div></div>
+<div class="ov" id="ovSet"><div class="card" style="width:min(640px,100%)"><h2>設定</h2>
+  <p class="note">開いている間は一時停止。値は自動で保存されます。</p><div id="setBody"></div>
+  <div class="btns"><button class="big dark" id="sClose">閉じる</button><button class="big" id="sReset">初期値に戻す</button></div>
+</div></div>
+<div class="ov" id="ovRes"><div class="card"><h2>ゴール！</h2><div class="stat" id="resStat"></div>
+  <div class="btns"><button class="big acc" id="rAgain">もう一度</button><button class="big" id="rTitle">タイトルへ</button></div>
+</div></div>
+<div class="ov" id="ovRot"><div class="card"><h2>横向き推奨</h2><p>スマホを横向きにすると遊びやすくなります。</p>
+  <div class="btns"><button class="big" id="rotGo">このまま続ける</button></div></div></div>
+<div id="toast"></div><div id="err"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/build/kuromoji.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
