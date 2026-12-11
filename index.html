@@ -387,6 +387,12 @@ function kanaChars(text){ return [...textToKana(text)]; }
 /* ---------- 声の解析 ---------- */
 function rmsOf(buf){ let s=0; for(let i=0;i<buf.length;i++) s+=buf[i]*buf[i]; return Math.sqrt(s/buf.length); }
 function autoCorrelate(buf, sampleRate){
+  // 負荷対策: 2サンプルに1つへ間引いてから相関を取る（精度は±数Hz以内）
+  if(buf.length>1024){
+    const half=new Float32Array(buf.length>>1);
+    for(let i=0;i<half.length;i++) half[i]=(buf[i*2]+buf[i*2+1])*0.5;
+    return autoCorrelate(half, sampleRate/2);
+  }
   const SIZE = buf.length;
   let rms = rmsOf(buf);
   if(rms < 0.01) return -1;
