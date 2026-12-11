@@ -185,6 +185,7 @@
   <div class="meterRow">大きさ<div class="meterBar"><div class="meterFill" id="volFill"></div></div></div>
   <div class="meterRow">高さ<div class="meterBar"><div class="meterFill" id="pitchFill"></div></div></div>
   <div id="heardText"></div>
+  <div id="srStatus" style="font-size:11px;color:var(--ink-dim);font-weight:700"></div>
 </div>
 
 <div id="textBar">
@@ -570,16 +571,34 @@ function launchWord(text, samples){
   updateHud();
   return chars.join("");
 }
+/* 文字グリフの実寸（当たり判定はグリフの外接矩形を少し縮めたもの） */
+const glyphCache = {};
+const glyphCanvas = document.createElement("canvas");
+function glyphBox(ch, fontSize){
+  if(!glyphCache[ch]){
+    const c = glyphCanvas.getContext("2d");
+    c.font = `900 100px "Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif`;
+    const m = c.measureText(ch);
+    const w = (m.actualBoundingBoxLeft||0)+(m.actualBoundingBoxRight||m.width||100);
+    const h = (m.actualBoundingBoxAscent||80)+(m.actualBoundingBoxDescent||20);
+    glyphCache[ch] = { w: Math.max(18,w), h: Math.max(18,h),
+      left: m.actualBoundingBoxLeft||0, ascent: m.actualBoundingBoxAscent||80 };
+  }
+  const g = glyphCache[ch];
+  const s = fontSize/100;
+  return { w: Math.max(12, g.w*s*0.92), h: Math.max(12, g.h*s*0.92), fontSize, g };
+}
 function fireBlock(q){
   const size = clamp(q.size, T.blockMin, T.blockMax);
+  const box = glyphBox(q.ch, size);
   const m = mouthPos();
   const ang = (G.angleDeg*Math.PI/180);
   const vx = Math.cos(ang)*q.speed*G.facing;
   const vy = -Math.sin(ang)*q.speed;
   const b = {
     id: Math.random().toString(36).slice(2), ch:q.ch, wordId:q.wordId,
-    x: m.x - size/2, y: m.y - size/2, w:size, h:size,
-    vx, vy, mass: Math.pow(size/48,2), settled:false, rest:0,
+    x: m.x - box.w/2, y: m.y - box.h/2, w:box.w, h:box.h, fontSize:size,
+    vx, vy, mass: Math.max(0.2,(box.w*box.h)/(48*48)), settled:false, rest:0,
     age:0, tilt:0, spawnT:0, fade:1, lastImpact:0,
   };
   G.blocks.push(b);
@@ -925,21 +944,35 @@ function drawPlatform(p){
     ctx.fillStyle="#6fce7f"; roundRect(x,y,p.w,9,5); ctx.fill();
   }
 }
+function drawGlyph(ch, fontSize, fill, stroke, lineWidth){
+  ctx.font=`900 ${Math.round(fontSize)}px "Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif`;
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  if(stroke){ ctx.strokeStyle=stroke; ctx.lineWidth=lineWidth; ctx.lineJoin="round"; ctx.strokeText(ch,0,0); }
+  ctx.fillStyle=fill; ctx.fillText(ch,0,0);
+}
 function drawBlock(b){
   const x=b.x-G.cam.x, y=b.y-G.cam.y;
-  if(x+b.w<-40||x>viewW+40||y+b.h<-40||y>viewH+40) return;
+  if(x+b.w<-60||x>viewW+60||y+b.h<-60||y>viewH+60) return;
   const pop = 0.6+0.4*easeOutQuint(b.spawnT);
+  const fs = b.fontSize || b.w;
   ctx.save();
   ctx.translate(x+b.w/2, y+b.h/2); ctx.rotate(b.tilt); ctx.scale(pop,pop);
-  ctx.shadowColor="rgba(20,30,60,.3)"; ctx.shadowBlur=6; ctx.shadowOffsetY=3;
-  ctx.fillStyle=blockColor(b.w); roundRect(-b.w/2,-b.h/2,b.w,b.h,Math.min(12,b.w*0.18)); ctx.fill();
-  ctx.shadowColor="transparent";
-  ctx.strokeStyle="rgba(27,42,74,.55)"; ctx.lineWidth=2.5;
-  roundRect(-b.w/2,-b.h/2,b.w,b.h,Math.min(12,b.w*0.18)); ctx.stroke();
-  ctx.fillStyle="rgba(255,255,255,.35)"; roundRect(-b.w/2+3,-b.h/2+3,b.w-6,b.h*0.32,8); ctx.fill();
-  ctx.fillStyle="#1b2a4a"; ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.font=`900 ${Math.round(b.w*0.66)}px "Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif`;
-  ctx.fillText(b.ch, 0, 2);
+  // 影
+  ctx.save(); ctx.translate(0, b.h/2+3); ctx.scale(1,0.22);
+  ctx.fillStyle="rgba(20,30,60,.18)"; ctx.beginPath(); ctx.arc(0,0,b.w*0.42,0,7); ctx.fill(); ctx.restore();
+  // 立体感: 暗い面を数段ずらして描く（固まった文字の厚み）
+  const depth = clamp(fs*0.09, 2.5, 8);
+  for(let i=3;i>=1;i--){
+    ctx.save(); ctx.translate(depth*i/3, depth*i/3);
+    drawGlyph(b.ch, fs, "#31456e", "#1b2a4a", Math.max(3,fs*0.09));
+    ctx.restore();
+  }
+  // 本体
+  drawGlyph(b.ch, fs, blockColor(fs), "#1b2a4a", Math.max(3,fs*0.09));
+  // ハイライト（上側に細く）
+  ctx.save(); ctx.globalAlpha=0.28; ctx.translate(-fs*0.02,-fs*0.045);
+  drawGlyph(b.ch, fs, "#ffffff", null, 0);
+  ctx.restore();
   ctx.restore();
 }
 function drawPlayer(){
@@ -969,13 +1002,15 @@ function drawPlayer(){
   ctx.fillStyle="#7a2e2e";
   ctx.beginPath(); ctx.ellipse(13,-16, 2.5+mo*3.5, 1.5+mo*5.5, 0, 0, 7); ctx.fill();
   ctx.restore();
-  // 声の大きさプレビュー枠
+  // 声の大きさプレビュー（次に出る文字の形で表示）
   if(voice.active || G.inputMode==="text"){
     const s = currentPreviewSize();
     const m = mouthPos();
+    const previewCh = (kanaChars(voice.heard||$("wordInput").value||"ア")[0]) || (OPT.kana==="hira"?"あ":"ア");
     ctx.save();
-    ctx.strokeStyle="rgba(255,179,64,.9)"; ctx.lineWidth=2; ctx.setLineDash([6,5]);
-    ctx.strokeRect(m.x-G.cam.x-s/2, m.y-G.cam.y-s/2, s, s);
+    ctx.translate(m.x-G.cam.x, m.y-G.cam.y);
+    ctx.globalAlpha=0.55;
+    drawGlyph(previewCh, s, blockColor(s), "rgba(255,179,64,.95)", Math.max(2,s*0.07));
     ctx.restore();
   }
 }
@@ -1001,9 +1036,11 @@ function drawTrajectory(){
     for(const p of st.platforms) if(aabbOverlap(box,p)){ hit=true; break; }
     if(!hit) for(const b of G.blocks) if(aabbOverlap(box,b)){ hit=true; break; }
     if(i%2===0){ ctx.beginPath(); ctx.arc(x-G.cam.x,y-G.cam.y,3.2,0,7); ctx.fill(); }
-    if(hit){ // 着弾予測マーカー
-      ctx.strokeStyle="#ffb340"; ctx.lineWidth=2.5;
-      ctx.strokeRect(x-G.cam.x-size/2, y-G.cam.y-size/2, size, size);
+    if(hit){ // 着弾予測マーカー（文字の形）
+      ctx.save(); ctx.translate(x-G.cam.x, y-G.cam.y); ctx.globalAlpha=0.8;
+      const pch=(kanaChars(voice.heard||$("wordInput").value||"ア")[0])||"ア";
+      drawGlyph(pch, size, "rgba(255,179,64,.35)", "#ffb340", Math.max(2,size*0.06));
+      ctx.restore();
       break;
     }
     if(y-G.cam.y>viewH+60) break;
@@ -1086,28 +1123,45 @@ async function ensureMic(){
     return false;
   }
 }
+function setSrStatus(msg){ const el=$("srStatus"); if(el) el.textContent=msg; }
 function makeRecog(){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if(!SR) return null;
   const r = new SR();
-  r.lang="ja-JP"; r.interimResults=true; r.continuous=false; r.maxAlternatives=1;
+  r.lang="ja-JP"; r.interimResults=true; r.continuous=true; r.maxAlternatives=1;
   r.onresult = ev=>{
-    let interim="", final="";
+    let interim="", sessionFinal="";
     for(let i=0;i<ev.results.length;i++){
       const t=ev.results[i][0].transcript;
-      if(ev.results[i].isFinal) final+=t; else interim+=t;
+      if(ev.results[i].isFinal) sessionFinal+=t; else interim+=t;
     }
-    voice.heard = final||interim;
-    if(final) voice.finalText = final;
+    voice._sessionFinal = sessionFinal;
+    voice.heard = (voice.finalText + sessionFinal + interim).trim();
     $("heardText").textContent = voice.heard ? `「${voice.heard}」` : "";
+    setSrStatus("認識: 聞き取り中");
   };
   r.onerror = ev=>{
-    if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){
-      toast("音声認識が許可されなかった。声の大きさ・高さだけ使うモードで発射するね", true);
+    voice.lastError = ev.error;
+    if(ev.error==="no-speech" || ev.error==="aborted"){ setSrStatus("認識: 待機中"); return; }
+    setSrStatus(`認識エラー: ${ev.error}`);
+    if(ev.error==="not-allowed"||ev.error==="service-not-allowed"||ev.error==="audio-capture"){
+      voice.recogOK=false;
+      toast(`音声認識が使えない（${ev.error}）。入力欄の言葉を声の大きさ・高さで発射するね`, true);
     }
-    voice.recogOK=false;
   };
-  r.onend = ()=>{ if(recogEndTimer){ clearTimeout(recogEndTimer); recogEndTimer=null; } finishVoiceLaunch(); };
+  r.onend = ()=>{
+    // セッションの確定分を積み上げる
+    if(voice._sessionFinal){ voice.finalText += voice._sessionFinal; voice._sessionFinal=""; }
+    voice.heard = voice.finalText;
+    if(voice.active && !voice.stopping){
+      // 長押し中は認識を再開する（沈黙で切れても発射しない）
+      setSrStatus("認識: 再開中");
+      setTimeout(()=>{ if(voice.active && !voice.stopping){ try{ r.start(); }catch(e){} } }, 150);
+      return;
+    }
+    if(recogEndTimer){ clearTimeout(recogEndTimer); recogEndTimer=null; }
+    finishVoiceLaunch();
+  };
   return r;
 }
 async function startVoice(){
@@ -1116,35 +1170,43 @@ async function startVoice(){
   const ok = await ensureMic();
   if(!ok){ switchToTextMode(); return; }
   if(voice.ctx && voice.ctx.state==="suspended") await voice.ctx.resume();
-  voice.active=true; voice.envelope=[]; voice.heard=""; voice.finalText="";
+  voice.active=true; voice.stopping=false; voice.envelope=[]; voice.heard=""; voice.finalText="";
+  voice._sessionFinal=""; voice.lastError="";
   voice.startedAt=performance.now();
   $("heardText").textContent="";
   $("meters").classList.add("show");
   $("voiceBtn").classList.add("listening");
   $("voiceBtn").innerHTML="聞いてる…<br>離すと発射";
   voice.recog = makeRecog(); voice.recogOK = !!voice.recog;
-  if(voice.recog){ try{ voice.recog.start(); }catch(e){ voice.recogOK=false; } }
-  else $("heardText").textContent="音声認識なし: 入力欄の言葉を声で発射";
+  if(voice.recog){ setSrStatus("認識: 開始中"); try{ voice.recog.start(); }catch(e){ voice.recogOK=false; setSrStatus("認識: 開始失敗"); } }
+  else { setSrStatus("認識: このブラウザは音声認識なし"); $("heardText").textContent="入力欄の言葉を声の大きさ・高さで発射"; }
 }
 function stopVoice(launch=true){
   if(!voice.active) return;
-  voice.active=false;
+  voice.active=false; voice.stopping=true;
   $("voiceBtn").classList.remove("listening");
   $("voiceBtn").innerHTML="こえ<br>長押し";
   if(!launch){ if(voice.recog){ try{voice.recog.abort();}catch(e){} } return; }
   if(voice.recog && voice.recogOK){
     try{ voice.recog.stop(); }catch(e){ finishVoiceLaunch(); return; }
-    recogEndTimer=setTimeout(()=>{ recogEndTimer=null; finishVoiceLaunch(); }, 800);
+    recogEndTimer=setTimeout(()=>{ recogEndTimer=null; finishVoiceLaunch(); }, 1000);
   } else finishVoiceLaunch();
 }
 let voiceLaunchDone=true;
 function finishVoiceLaunch(){
   if(voiceLaunchDone) return; voiceLaunchDone=true;
   let raw = (voice.finalText||voice.heard||"").trim();
+  const heardVoice = voice.envelope.length && Math.max(...voice.envelope.map(e=>e.v))>0.12;
   if(!raw && !voice.recogOK) raw = $("wordInput").value.trim();
-  const kana = launchWord(raw||"ア", buildSamples(raw||"ア"));
-  if(raw) toast(`「${raw}」→ ${kana}`);
+  if(!raw){
+    if(heardVoice) toast("声は届いたけど言葉が聞き取れなかった。「ア」で発射するね（認識状態は左下に表示）", true);
+    else toast("声が聞き取れなかった。「ア」で発射するね", true);
+    raw="ア";
+  }
+  const kana = launchWord(raw, buildSamples(raw));
+  toast(`「${raw}」→ ${kana}`);
   $("heardText").textContent = kana;
+  setSrStatus(voice.recogOK? "認識: 完了" : `認識: 使用不可${voice.lastError?` (${voice.lastError})`:""}`);
 }
 function buildSamples(text){
   const n = Math.max(1, kanaChars(text).length);
