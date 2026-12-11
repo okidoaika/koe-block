@@ -174,7 +174,7 @@
 </div>
 
 <div id="stickBase"><div id="stickKnob"></div></div>
-<button class="touchbtn" id="voiceBtn">こえ<br>長押し</button>
+<button class="touchbtn" id="voiceBtn">こえ<br>聞き取り</button>
 <button class="touchbtn" id="jumpBtn">ジャンプ</button>
 <div id="dialWrap">
   <div id="dialCap">角度</div>
@@ -214,8 +214,8 @@
       <button class="bigbtn blue" id="startTextBtn">文字入力で遊ぶ</button>
     </div>
     <div class="howto">
-      <b>スマホ:</b> 左側を触るとスティックで移動 / 右下「ジャンプ」/「こえ」長押しで話して離すと発射 / ダイヤルをドラッグで角度<br>
-      <b>PC:</b> A・D または ←→ 移動 / Space ジャンプ / V 長押しで声 / Q・E 角度 / K カナ切替 / X 最後の言葉を消す / C 全部消す
+      <b>スマホ:</b> 左側を触るとスティックで移動 / 右下「ジャンプ」/ マイクモードは常時聞き取り、話し終わると自動で発射 / ダイヤルをドラッグで角度<br>
+      <b>PC:</b> A・D または ←→ 移動 / Space ジャンプ / V 聞き取りON/OFF / Q・E 角度 / K カナ切替 / X 最後の言葉を消す / C 全部消す
     </div>
   </div>
 </div>
@@ -271,6 +271,7 @@ const TUNING_DEF = {
   blockMin:26, blockMax:98,         // px
   speedMin:380, speedMax:1180,      // px/s
   launchGap:95,                     // ms / 文字
+  phraseGap:650,                    // ms: 話し終わってから発射までの間
   // 物理
   gravity:1850, playerGravity:2050,
   runSpeed:290, jumpVel:800,
@@ -675,6 +676,7 @@ function checkGoal(){
   const g = {x:st.goal.x-16,y:st.goal.y-70,w:32,h:70};
   if(!G.cleared && aabbOverlap(player,g)){
     G.cleared=true; G.mode="goal";
+    if(voice.active) stopListening();
     Sound.goal();
     for(let i=0;i<5;i++) spawnParticles(st.goal.x, st.goal.y-60, 16, ["#ffb340","#4fd8ff","#5ee08a","#ff8ab0"][i%4], 260, 0.9, 4);
     const par = st.par;
@@ -1015,11 +1017,11 @@ function drawPlayer(){
   }
 }
 function currentPreviewSize(){
-  if(voice.active) return sizeFromVol(voice.vol01);
+  if(voice.active) return voice.vol01>0.05? sizeFromVol(voice.vol01) : (voice.lastSize||sizeFromVol(0.5));
   return sizeFromVol(Number($("sizeSlider").value)/100);
 }
 function currentPreviewSpeed(){
-  if(voice.active) return speedFromPitch(voice.pitch01);
+  if(voice.active) return voice.vol01>0.05? speedFromPitch(voice.pitch01) : (voice.lastSpeed||speedFromPitch(0.5));
   return speedFromPitch(Number($("speedSlider").value)/100);
 }
 function drawTrajectory(){
@@ -1136,9 +1138,11 @@ function makeRecog(){
       if(ev.results[i].isFinal) sessionFinal+=t; else interim+=t;
     }
     voice._sessionFinal = sessionFinal;
-    voice.heard = (voice.finalText + sessionFinal + interim).trim();
+    voice.heard = (voice.committed + sessionFinal + interim).trim();
+    if(voice.heard && !voice.utteranceStartT) voice.utteranceStartT = performance.now()-400;
     $("heardText").textContent = voice.heard ? `「${voice.heard}」` : "";
     setSrStatus("認識: 聞き取り中");
+    schedulePhraseLaunch();
   };
   r.onerror = ev=>{
     voice.lastError = ev.error;
@@ -1151,68 +1155,83 @@ function makeRecog(){
   };
   r.onend = ()=>{
     // セッションの確定分を積み上げる
-    if(voice._sessionFinal){ voice.finalText += voice._sessionFinal; voice._sessionFinal=""; }
-    voice.heard = voice.finalText;
-    if(voice.active && !voice.stopping){
-      // 長押し中は認識を再開する（沈黙で切れても発射しない）
+    if(voice._sessionFinal){ voice.committed += voice._sessionFinal; voice._sessionFinal=""; }
+    voice.heard = voice.committed;
+    if(voice.active){
+      // 常時聞き取り: 沈黙で切れても再開し続ける
       setSrStatus("認識: 再開中");
-      setTimeout(()=>{ if(voice.active && !voice.stopping){ try{ r.start(); }catch(e){} } }, 150);
+      setTimeout(()=>{ if(voice.active){ try{ r.start(); }catch(e){} } }, 150);
+      schedulePhraseLaunch();
       return;
     }
     if(recogEndTimer){ clearTimeout(recogEndTimer); recogEndTimer=null; }
-    finishVoiceLaunch();
+    launchPhrase();
   };
   return r;
 }
-async function startVoice(){
-  if(voice.active || G.mode!=="play") return;
+async function startListening(){
+  if(voice.active) return;
   Sound.ensure();
   const ok = await ensureMic();
   if(!ok){ switchToTextMode(); return; }
   if(voice.ctx && voice.ctx.state==="suspended") await voice.ctx.resume();
-  voice.active=true; voice.stopping=false; voice.envelope=[]; voice.heard=""; voice.finalText="";
-  voice._sessionFinal=""; voice.lastError="";
-  voice.startedAt=performance.now();
+  voice.active=true; voice.heard=""; voice.committed=""; voice._sessionFinal="";
+  voice.utteranceStartT=0; voice.lastError="";
   $("heardText").textContent="";
   $("meters").classList.add("show");
   $("voiceBtn").classList.add("listening");
-  $("voiceBtn").innerHTML="聞いてる…<br>離すと発射";
+  $("voiceBtn").innerHTML="聞き取り中<br>タップで停止";
   voice.recog = makeRecog(); voice.recogOK = !!voice.recog;
   if(voice.recog){ setSrStatus("認識: 開始中"); try{ voice.recog.start(); }catch(e){ voice.recogOK=false; setSrStatus("認識: 開始失敗"); } }
-  else { setSrStatus("認識: このブラウザは音声認識なし"); $("heardText").textContent="入力欄の言葉を声の大きさ・高さで発射"; }
+  else { setSrStatus("認識: このブラウザは音声認識なし"); $("heardText").textContent="声の大きさ・高さで入力欄の言葉を発射"; }
 }
-function stopVoice(launch=true){
+function stopListening(){
   if(!voice.active) return;
-  voice.active=false; voice.stopping=true;
+  voice.active=false;
+  clearTimeout(voice._phraseTimer);
+  launchPhrase(); // 残っている言葉があれば発射してから止める
   $("voiceBtn").classList.remove("listening");
-  $("voiceBtn").innerHTML="こえ<br>長押し";
-  if(!launch){ if(voice.recog){ try{voice.recog.abort();}catch(e){} } return; }
-  if(voice.recog && voice.recogOK){
-    try{ voice.recog.stop(); }catch(e){ finishVoiceLaunch(); return; }
-    recogEndTimer=setTimeout(()=>{ recogEndTimer=null; finishVoiceLaunch(); }, 1000);
-  } else finishVoiceLaunch();
+  $("voiceBtn").innerHTML="こえ<br>聞き取り";
+  setSrStatus("認識: 停止中");
+  if(voice.recog){ try{ voice.recog.stop(); }catch(e){} }
 }
-let voiceLaunchDone=true;
-function finishVoiceLaunch(){
-  if(voiceLaunchDone) return; voiceLaunchDone=true;
-  let raw = (voice.finalText||voice.heard||"").trim();
-  const heardVoice = voice.envelope.length && Math.max(...voice.envelope.map(e=>e.v))>0.12;
-  if(!raw && !voice.recogOK) raw = $("wordInput").value.trim();
+function schedulePhraseLaunch(){
+  clearTimeout(voice._phraseTimer);
+  voice._phraseTimer=setTimeout(launchPhrase, T.phraseGap);
+}
+function launchPhrase(){
+  if(G.mode!=="play") return;
+  let raw = (voice.committed + (voice._sessionFinal||"")).trim();
+  voice.committed=""; voice._sessionFinal=""; voice.heard="";
   if(!raw){
-    if(heardVoice) toast("声は届いたけど言葉が聞き取れなかった。「ア」で発射するね（認識状態は左下に表示）", true);
-    else toast("声が聞き取れなかった。「ア」で発射するね", true);
-    raw="ア";
+    if(!voice.recogOK && voice.active){
+      // 音声認識なし: 声の山を検知したら入力欄の言葉を発射
+      const env=voice.envelope;
+      const recent=env.slice(-90);
+      const peak=recent.length? Math.max(...recent.map(e=>e.v)) : 0;
+      if(peak>0.25 && voice.vol01<0.08){ raw=$("wordInput").value.trim()||"ア"; }
+      else return;
+    } else return;
   }
-  const kana = launchWord(raw, buildSamples(raw));
+  const env = utteranceEnvelope();
+  const samples = buildSamplesFromEnv(env, Math.max(1,kanaChars(raw).length));
+  const kana = launchWord(raw, samples);
+  voice.lastSize = samples.length? samples[samples.length-1].size : sizeFromVol(0.5);
+  voice.lastSpeed = samples.length? samples[samples.length-1].speed : speedFromPitch(0.5);
   toast(`「${raw}」→ ${kana}`);
   $("heardText").textContent = kana;
-  setSrStatus(voice.recogOK? "認識: 完了" : `認識: 使用不可${voice.lastError?` (${voice.lastError})`:""}`);
+  voice.utteranceStartT=0;
 }
-function buildSamples(text){
-  const n = Math.max(1, kanaChars(text).length);
-  const env = voice.envelope;
+function utteranceEnvelope(){
+  const env=voice.envelope;
+  if(!env.length) return env;
+  const startT = voice.utteranceStartT || (env[env.length-1].t-2500);
+  const slice = env.filter(e=>e.t>=startT-150);
+  return slice.length>=4? slice : env.slice(-120);
+}
+function buildSamplesFromEnv(env, n){
   const out=[];
-  if(env.length>=6){
+  if(env && env.length>=6){
     for(let i=0;i<n;i++){
       const a=Math.floor(env.length*i/n), b=Math.max(a+1, Math.floor(env.length*(i+1)/n));
       let v=0,p=0,c=0;
@@ -1220,12 +1239,13 @@ function buildSamples(text){
       out.push({ size:sizeFromVol(c?v/c:0.5), speed:speedFromPitch(c?p/c:0.5) });
     }
   } else {
-    const v = env.length? Math.max(...env.map(e=>e.v)) : Number($("sizeSlider").value)/100;
-    const p = env.length? env[env.length-1].p : Number($("speedSlider").value)/100;
+    const v = env&&env.length? Math.max(...env.map(e=>e.v)) : Number($("sizeSlider").value)/100;
+    const p = env&&env.length? env[env.length-1].p : Number($("speedSlider").value)/100;
     for(let i=0;i<n;i++) out.push({ size:sizeFromVol(v), speed:speedFromPitch(p) });
   }
   return out;
 }
+function buildSamples(text){ return buildSamplesFromEnv(utteranceEnvelope(), Math.max(1,kanaChars(text).length)); }
 function sampleVoice(dt){
   if(!voice.active || !voice.analyser) return;
   voice.analyser.getFloatTimeDomainData(voice.buf);
@@ -1236,8 +1256,15 @@ function sampleVoice(dt){
     const hz = autoCorrelate(voice.buf, voice.ctx.sampleRate);
     if(hz>0){ voice.pitch=hz; voice.pitch01 = smooth(voice.pitch01, pitchTo01(hz), 10, dt); }
   }
-  voice.envelope.push({v:voice.vol01, p:voice.pitch01});
-  if(voice.envelope.length>900) voice.envelope.shift();
+  voice.envelope.push({t:performance.now(), v:voice.vol01, p:voice.pitch01});
+  if(voice.envelope.length>2400) voice.envelope.shift();
+  if(voice.vol01>0.15 && !voice.utteranceStartT) voice.utteranceStartT=performance.now()-200;
+  if(voice.vol01>0.2) voice.lastSize=sizeFromVol(voice.vol01), voice.lastSpeed=speedFromPitch(voice.pitch01);
+  // 音声認識なし環境: 声の山が終わったら発射
+  if(!voice.recogOK){
+    if(voice.vol01>0.25) voice._loud=true;
+    else if(voice._loud && voice.vol01<0.08){ voice._loud=false; schedulePhraseLaunch(); }
+  }
   $("volFill").style.width = `${Math.round(voice.vol01*100)}%`;
   $("pitchFill").style.width = `${Math.round(voice.pitch01*100)}%`;
 }
@@ -1266,16 +1293,17 @@ function bindPress(el, down, up){
   el.addEventListener("contextmenu", e=>e.preventDefault());
 }
 bindPress($("jumpBtn"), ()=>{ input.jumpPressed=true; input.jumpHeld=true; }, ()=>{ input.jumpHeld=false; });
-bindPress($("voiceBtn"),
-  ()=>{ if(G.inputMode!=="mic"){ switchToMicMode(); return; }
-    if(OPT.voiceToggle){ voice.active? stopVoice() : (voiceLaunchDone=false, startVoice()); }
-    else { voiceLaunchDone=false; startVoice(); } },
-  ()=>{ if(!OPT.voiceToggle) stopVoice(); });
+$("voiceBtn").addEventListener("click", ()=>{
+  if(G.inputMode!=="mic"){ switchToMicMode(); return; }
+  voice.active? stopListening() : startListening();
+});
+$("voiceBtn").addEventListener("contextmenu", e=>e.preventDefault());
 async function switchToMicMode(){
   const ok=await ensureMic();
   if(!ok) return;
   G.inputMode="mic"; $("textBar").classList.remove("show"); $("meters").classList.add("show");
-  toast("マイクモード。「こえ」を長押しして話してね");
+  toast("マイクモード。常時聞き取り中。話し終わると自動で発射するよ");
+  startListening();
 }
 /* スティック（左半分タッチ） */
 let stickId=null, stickOX=0, stickOY=0;
@@ -1339,14 +1367,13 @@ addEventListener("keydown", e=>{
   if(e.key.toLowerCase()==="x") clearLastWord();
   if(e.key.toLowerCase()==="c") clearAllBlocks();
   if(e.key.toLowerCase()==="r"){ if(e.shiftKey){ loadStage(G.stageIndex); toast("ステージをやり直した"); } else respawn(); }
-  if(e.key.toLowerCase()==="v" && !e.repeat){ if(G.inputMode==="mic"){ voiceLaunchDone=false; startVoice(); } else fireFromText(); }
+  if(e.key.toLowerCase()==="v" && !e.repeat){ if(G.inputMode==="mic"){ voice.active? stopListening() : startListening(); } else fireFromText(); }
 });
 addEventListener("keyup", e=>{
   keys[e.key.toLowerCase()]=false;
   if(e.key===" "||e.key==="ArrowUp"||e.key.toLowerCase()==="w") input.jumpHeld=false;
   if(e.key.toLowerCase()==="a"||e.key==="ArrowLeft") input.left=false;
   if(e.key.toLowerCase()==="d"||e.key==="ArrowRight") input.right=false;
-  if(e.key.toLowerCase()==="v" && G.inputMode==="mic") stopVoice();
 });
 function toggleKana(){
   OPT.kana = OPT.kana==="kata"? "hira":"kata";
@@ -1377,14 +1404,14 @@ function startGame(mode){
   Sound.ensure();
   if(mode==="mic"){ switchToMicMode(); }
   else { $("textBar").classList.add("show"); $("meters").classList.remove("show"); }
-  toast(mode==="mic"? "「こえ」長押しで話して、離すと発射!" : "言葉を入れて発射ボタン!");
+  toast(mode==="mic"? "常時聞き取り中。話し終わると自動で発射!" : "言葉を入れて発射ボタン!");
 }
 $("startMicBtn").addEventListener("click", ()=>startGame("mic"));
 $("startTextBtn").addEventListener("click", ()=>startGame("text"));
 $("fireBtn").addEventListener("click", fireFromText);
-$("nextStageBtn").addEventListener("click", ()=>{ selectedStage=Math.min(STAGES.length-1,G.stageIndex+1); hideOverlay("goalOverlay"); G.mode="play"; loadStage(selectedStage); });
-$("replayBtn").addEventListener("click", ()=>{ hideOverlay("goalOverlay"); G.mode="play"; loadStage(G.stageIndex); });
-$("toTitleBtn").addEventListener("click", ()=>{ hideOverlay("goalOverlay"); G.mode="title"; showOverlay("titleOverlay"); });
+$("nextStageBtn").addEventListener("click", ()=>{ selectedStage=Math.min(STAGES.length-1,G.stageIndex+1); hideOverlay("goalOverlay"); G.mode="play"; loadStage(selectedStage); if(G.inputMode==="mic") startListening(); });
+$("replayBtn").addEventListener("click", ()=>{ hideOverlay("goalOverlay"); G.mode="play"; loadStage(G.stageIndex); if(G.inputMode==="mic") startListening(); });
+$("toTitleBtn").addEventListener("click", ()=>{ hideOverlay("goalOverlay"); G.mode="title"; if(voice.active) stopListening(); showOverlay("titleOverlay"); });
 $("kanaBtn").addEventListener("click", toggleKana);
 $("clearBtn").addEventListener("click", clearLastWord);
 $("resetBtn").addEventListener("click", ()=>{ if(G.mode==="play"){ loadStage(G.stageIndex); toast("やり直した"); } });
@@ -1402,7 +1429,7 @@ sliderOut();
 const SET_ROWS=[
   ["声","blockMin","最小ブロック",16,48,1,"px"],["声","blockMax","最大ブロック",60,140,1,"px"],
   ["声","speedMin","最低速",200,700,10,""],["声","speedMax","最高速",800,1600,10,""],
-  ["声","launchGap","発射間隔",40,200,5,"ms"],["声","volMax","声の感度(上限)",0.12,0.6,0.01,""],
+  ["声","launchGap","発射間隔",40,200,5,"ms"],["声","phraseGap","話し終わり判定",250,1500,25,"ms"],["声","volMax","声の感度(上限)",0.12,0.6,0.01,""],
   ["物理","gravity","ブロック重力",1000,2800,25,""],["物理","playerGravity","キャラ重力",1200,3000,25,""],
   ["物理","runSpeed","走る速さ",180,420,5,""],["物理","jumpVel","ジャンプ力",560,1050,5,""],
   ["物理","blockCap","ブロック上限",30,140,5,""],["物理","restitution","跳ね返り",0,0.4,0.01,""],
@@ -1421,7 +1448,7 @@ function buildSettings(){
     show(); body.appendChild(row);
   }
   const checks=[
-    ["muted","音を消す"],["reducedMotion","揺れ・点滅を減らす"],["voiceToggle","声ボタンはタップ切替式"],
+    ["muted","音を消す"],["reducedMotion","揺れ・点滅を減らす"],
   ];
   const h=document.createElement("div"); h.className="setGroup"; h.innerHTML="<h3>その他</h3>"; body.appendChild(h);
   for(const [key,label] of checks){
@@ -1440,7 +1467,8 @@ $("copyTuningBtn").addEventListener("click", async ()=>{
   try{ await navigator.clipboard.writeText(JSON.stringify({T,OPT},null,2)); toast("調整値をコピーした"); }
   catch(e){ toast("コピーできなかった", true); }
 });
-document.addEventListener("visibilitychange", ()=>{ if(document.hidden && voice.active) stopVoice(false); });
+document.addEventListener("visibilitychange", ()=>{ if(document.hidden && voice.active){ voice._resumeOnVisible=true; stopListening(); }
+  else if(!document.hidden && voice._resumeOnVisible && G.inputMode==="mic" && G.mode==="play"){ voice._resumeOnVisible=false; startListening(); } });
 addEventListener("error", e=>{ toast(`エラー: ${e.message||"不明"}（ゲームは続行中）`, true); });
 
 /* ---------- メインループ ---------- */
